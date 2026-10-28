@@ -1,26 +1,43 @@
 module Luna
+  # Transaction state belongs to the current fiber. Fibers can move between
+  # execution-context threads, so thread-local storage can leak a transaction
+  # into unrelated work or lose it after a yield.
+  class ::Fiber
+    property luna_context_connection : DB::Connection?
+    property luna_context_transaction_depth : Int32 = 0
+  end
+
+  class ::Thread
+    property luna_context_connection : DB::Connection?
+    property luna_context_transaction_depth : Int32 = 0
+  end
+
   module Context
-    @[ThreadLocal]
-    @@conn : DB::Connection?
-    @[ThreadLocal]
-    @@transaction_depth = 0
+    private def self.current_context : ::Fiber | ::Thread
+      {% if compare_versions(Crystal::VERSION, "1.22.0") >= 0 %}
+        ::Fiber.current? || ::Thread.current
+      {% else %}
+        ::Fiber.current
+      {% end %}
+    end
 
     def self.with_connection(conn : DB::Connection, &)
-      prev = @@conn
-      @@conn = conn
+      context = current_context
+      prev = context.luna_context_connection
+      context.luna_context_connection = conn
       begin
         yield
       ensure
-        @@conn = prev
+        context.luna_context_connection = prev
       end
     end
 
     def self.current_connection : DB::Connection?
-      @@conn
+      current_context.luna_context_connection
     end
 
     def self.transaction_depth : Int32
-      @@transaction_depth
+      current_context.luna_context_transaction_depth
     end
 
     def self.in_transaction? : Bool
@@ -28,11 +45,12 @@ module Luna
     end
 
     def self.with_transaction(&)
-      @@transaction_depth += 1
+      context = current_context
+      context.luna_context_transaction_depth += 1
       begin
         yield
       ensure
-        @@transaction_depth -= 1
+        context.luna_context_transaction_depth -= 1
       end
     end
   end
