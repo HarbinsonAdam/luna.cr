@@ -151,7 +151,7 @@ module Luna::StateMachine
         {% raise "state_machine event #{event_name.id} requires :from and :to" %}
       {% end %}
 
-      def {{event_name.id}} : self
+      private def __luna_transition_{{column.id}}_{{event_name.id}}(run_after_hook : Bool) : self
         current_enum = {{column.id}}
         allowed = false
         {% if from_arg.is_a?(ArrayLiteral) %}
@@ -178,15 +178,26 @@ module Luna::StateMachine
         self.{{column.id}} = {{enum_type.resolve}}::{{to_arg.id.upcase.id}}
 
         {% if after_hook %}
-        {{after_hook.id}}
+        if run_after_hook
+          {{after_hook.id}}
+        end
         {% end %}
 
         self
       end
 
+      def {{event_name.id}} : self
+        __luna_transition_{{column.id}}_{{event_name.id}}(true)
+      end
+
       def {{event_name.id}}! : self
-        {{event_name.id}}
-        save
+        Luna.transaction(self.class.connection_name) do
+          __luna_transition_{{column.id}}_{{event_name.id}}(false)
+          save
+          {% if after_hook %}
+          Luna.after_commit { {{after_hook.id}} }
+          {% end %}
+        end
         self
       end
     {% end %}

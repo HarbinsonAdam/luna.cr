@@ -29,6 +29,7 @@ class Article < Luna::BaseModel
   def after_publish
     @transition_hooks << "after_publish"
   end
+
 end
 
 describe "StateMachine" do
@@ -74,6 +75,18 @@ describe "StateMachine" do
 
     raw_status = Article.db_connection.query_one("SELECT status FROM articles WHERE id = #{SpecDb.placeholder(1)}", args: [article.id], as: String)
     raw_status.should eq("published")
+  end
+
+  it "does not run an after hook when the surrounding transaction rolls back" do
+    article = Article.new(title: "Rejected Release", status: PublishState::REVIEW)
+    article.save
+    article.transition_hooks.clear
+
+    Luna.transaction do
+      article.publish!
+      raise Luna::Rollback.new
+    end
+    article.transition_hooks.should eq(["before_publish"])
   end
 
   it "raises for invalid event-driven transitions" do
