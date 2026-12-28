@@ -21,6 +21,42 @@ describe Luna::Relation(Dummy) do
     results.first.name.should eq("Alice")
   end
 
+  it "yields bounded, ordered batches without changing the relation" do
+    db = Luna::Setup.db_connections(:default)
+    db.exec("INSERT INTO dummys (name) VALUES ('Charlie')")
+    db.exec("INSERT INTO dummys (name) VALUES ('David')")
+
+    relation = Luna::Relation(Dummy).new.order("name ASC")
+    batches = [] of Array(String)
+    relation.in_batches(2) { |batch| batches << batch.map(&.name) }
+
+    batches.should eq([["Alice", "Bob"], ["Charlie", "David"]])
+    relation.all.size.should eq(4)
+  end
+
+  it "applies existing offsets and limits to batch iteration" do
+    db = Luna::Setup.db_connections(:default)
+    db.exec("INSERT INTO dummys (name) VALUES ('Charlie')")
+    db.exec("INSERT INTO dummys (name) VALUES ('David')")
+
+    names = [] of String
+    Luna::Relation(Dummy).new.order("name ASC").offset(1).limit(2)
+      .find_each(1) { |record| names << record.name }
+
+    names.should eq(["Bob", "Charlie"])
+  end
+
+  it "rejects non-positive batch sizes and yields nothing for empty relations" do
+    relation = Luna::Relation(Dummy).new.where({name: "missing"})
+    yielded = false
+    relation.in_batches(10) { yielded = true }
+    yielded.should be_false
+
+    expect_raises(ArgumentError, /batch_size must be greater than zero/) do
+      relation.in_batches(0) { }
+    end
+  end
+
   it "filters with raw where" do
     results = Luna::Relation(Dummy).new.where("name = #{SpecDb.placeholder(1)}", "Bob").all
     results.size.should eq(1)

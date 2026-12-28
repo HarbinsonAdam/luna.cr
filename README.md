@@ -135,6 +135,20 @@ User.min("id", as: Int64)
 User.max("id", as: Int64)
 ```
 
+For large result sets, process one bounded batch at a time:
+
+```crystal
+User.where({active: true}).find_each(batch_size: 500) do |user|
+  process(user)
+end
+
+User.order("created_at ASC").in_batches(500) do |users|
+  export(users)
+end
+```
+
+Batch pages use the requested ordering with the model primary key as a tie-breaker. The relation's existing limit and offset are preserved. Iteration uses offset paging, so concurrent inserts or deletes can change which rows appear between pages; use a stable dataset when every row must be processed exactly once.
+
 ## Associations
 
 ```crystal

@@ -73,6 +73,11 @@ module Luna::QueryBuilder
       @offset        = nil
     end
 
+    def initialize(@table : String, @columns : Array(String), @where_clauses : Array(String),
+                   @params : Array(DB::Any), @joins : Array(JoinClause), @order_by : Array(String),
+                   @limit : Int32?, @offset : Int32?)
+    end
+
     def select(*cols : String)
       @columns = cols.to_a
       self
@@ -151,6 +156,21 @@ module Luna::QueryBuilder
     def offset(n : Int32)
       @offset = n
       self
+    end
+
+    def batch_page(page_size : Int32, page_offset : Int32, primary_key : String) : Select
+      order_by = @order_by.dup
+      order_by << "#{primary_key} ASC"
+
+      remaining = if limit = @limit
+        limit - page_offset
+      else
+        page_size
+      end
+      page_limit = remaining < page_size ? remaining : page_size
+
+      Select.new(@table, @columns.dup, @where_clauses.dup, @params.dup, @joins.dup,
+        order_by, page_limit, (@offset || 0) + page_offset)
     end
 
     def where_in(column : String, vals : Array(DB::Any))

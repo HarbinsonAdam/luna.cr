@@ -122,6 +122,34 @@ module Luna
       run_select(@query)
     end
 
+    # Yields relation rows in bounded arrays. Pages use the relation's ordering
+    # followed by the model primary key as a stable tie-breaker. Offset paging
+    # can observe duplicates or gaps if rows are inserted or deleted mid-scan.
+    def in_batches(batch_size : Int32 = 1000, & : Array(T) ->) : self
+      raise ArgumentError.new("batch_size must be greater than zero") unless batch_size > 0
+
+      page_offset = 0
+      loop do
+        query = @query.batch_page(batch_size, page_offset, @model.primary_key_field)
+        records = run_select(query)
+        break if records.empty?
+
+        yield records
+        page_offset += records.size
+        break if records.size < batch_size
+      end
+
+      self
+    end
+
+    # Yields one model at a time while retaining at most one batch in memory.
+    def find_each(batch_size : Int32 = 1000, & : T ->) : self
+      in_batches(batch_size) do |records|
+        records.each { |record| yield record }
+      end
+      self
+    end
+
     def to_a : Array(T)
       all
     end
