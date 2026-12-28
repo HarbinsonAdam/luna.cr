@@ -82,6 +82,7 @@ abstract class Luna::BaseModel < ActiveModel::Model
 
   private def self.read_cached_by_id(id : Int64) : self?
     return nil unless cache_usable?
+    return nil if Luna::Context.in_transaction?
     cache = id_cache_store
     if entry = cache[id]?
       now = Time.utc
@@ -102,6 +103,10 @@ abstract class Luna::BaseModel < ActiveModel::Model
 
   def self.__write_cached_record(record : self) : Nil
     return unless cache_usable?
+    if Luna::Context.in_transaction?
+      __evict_cached_record(record)
+      return
+    end
     key = cache_key_from_record(record)
     return if key.nil?
 

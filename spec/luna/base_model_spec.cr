@@ -189,5 +189,49 @@ describe "BaseModel" do
       cached = CachedWebsite.find!(id)
       cached.active.should be_true
     end
+
+    it "does not cache a record created in a rolled-back transaction" do
+      id = nil.as(Int64?)
+
+      Luna.transaction do
+        model = CachedWebsite.new(name: "Rolled Back Create", active: true)
+        model.save
+        id = model.id
+        CachedWebsite.find!(model.id).name.should eq("Rolled Back Create")
+        raise Luna::Rollback.new
+      end
+
+      CachedWebsite.find(id.not_nil!).should be_nil
+    end
+
+    it "does not cache an update rolled back by its transaction" do
+      model = CachedWebsite.new(name: "Before Rollback", active: false)
+      model.save
+      id = model.id
+
+      Luna.transaction do
+        loaded = CachedWebsite.find!(id)
+        loaded.name = "Uncommitted Update"
+        loaded.save
+        CachedWebsite.find!(id).name.should eq("Uncommitted Update")
+        raise Luna::Rollback.new
+      end
+
+      CachedWebsite.find!(id).name.should eq("Before Rollback")
+    end
+
+    it "does not leave a destroyed record missing from cache after rollback" do
+      model = CachedWebsite.new(name: "Rollback Destroy", active: false)
+      model.save
+      id = model.id
+
+      Luna.transaction do
+        CachedWebsite.find!(id).destroy
+        CachedWebsite.find(id).should be_nil
+        raise Luna::Rollback.new
+      end
+
+      CachedWebsite.find!(id).name.should eq("Rollback Destroy")
+    end
   end
 end
