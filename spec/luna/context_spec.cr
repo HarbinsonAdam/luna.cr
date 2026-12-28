@@ -35,16 +35,27 @@ describe Luna::Context do
   it "restores transaction context after a nested scope" do
     Luna.transaction do
       Luna::Context.transaction_depth.should eq(1)
+      Luna::Context.in_transaction?.should be_true
 
       Luna.transaction do
         Luna::Context.transaction_depth.should eq(2)
       end
 
       Luna::Context.transaction_depth.should eq(1)
+      Luna::Context.in_transaction?.should be_true
     end
 
     Luna::Context.current_connection.should be_nil
     Luna::Context.transaction_depth.should eq(0)
+    Luna::Context.in_transaction?.should be_false
+  end
+
+  it "rejects a nested transaction that requests another connection" do
+    expect_raises(ArgumentError, /Cannot nest Luna transaction/) do
+      Luna.transaction(:default) do
+        Luna.transaction(:reports) { }
+      end
+    end
   end
 
   it "keeps native thread context separate from the current fiber" do
