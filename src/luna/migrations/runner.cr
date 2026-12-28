@@ -60,6 +60,12 @@ module Luna
     end
 
     private def migrated_versions(db : DB::Database, dia : SQL::Dialect) : Set(String)
+      read_migrated_versions(db, dia)
+    rescue ex
+      raise MigrationHistoryError.new(@connection_name, ex)
+    end
+
+    protected def read_migrated_versions(db : DB::Database, dia : SQL::Dialect) : Set(String)
       set = Set(String).new
       Exec.query_all(db, "SELECT version FROM schema_migrations", [] of DB::Any, dia) do |rs|
         while rs.move_next
@@ -67,8 +73,6 @@ module Luna
         end
       end
       set
-    rescue
-      Set(String).new
     end
 
     private def migration_version(klass : Luna::BaseMigration.class) : String

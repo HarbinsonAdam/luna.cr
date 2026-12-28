@@ -17,6 +17,12 @@ module Luna
     end
   end
 
+  class MigrationHistoryError < Exception
+    def initialize(connection_name : Symbol, cause : Exception)
+      super("Could not read migration history on connection '#{connection_name}': #{cause.message}")
+    end
+  end
+
   class RecordNotValidError < Exception
     def initialize(@errors : Array(ActiveModel::Error))
       super("Record is invalid, #{@errors}")
