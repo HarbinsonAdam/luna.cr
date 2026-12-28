@@ -43,6 +43,15 @@ class StubPendingRunner < Luna::MigrationRunner
   end
 end
 
+class FailingMigrationHistoryRunner < Luna::MigrationRunner
+  private def ensure_schema_migrations(db : DB::Database, dia : Luna::SQL::Dialect)
+  end
+
+  protected def read_migrated_versions(db : DB::Database, dia : Luna::SQL::Dialect) : Set(String)
+    raise "migration history unavailable"
+  end
+end
+
 describe Luna::MigrationRunner do
   it "registers migrations via register_on_inherit macro" do
     migrations = Luna::MigrationRunner.migrations
@@ -88,5 +97,16 @@ describe Luna::MigrationRunner do
       runner = StubPendingRunner.new(["20250101010101"])
       runner.all_migrations_applied?.should be_false
     end
+  end
+
+  it "surfaces migration history read failures with connection context" do
+    runner = FailingMigrationHistoryRunner.new(:default, false)
+
+    error = expect_raises(Luna::MigrationHistoryError) do
+      runner.pending_versions
+    end
+
+    error.to_s.should contain("connection 'default'")
+    error.to_s.should contain("migration history unavailable")
   end
 end
