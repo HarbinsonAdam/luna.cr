@@ -43,7 +43,7 @@ module Luna
 
         puts "== #{version} #{klass.name} : migrating" if @verbose
         db.transaction do |tx|
-          Luna::Context.with_connection(tx.connection) do
+          Luna::Context.with_connection(tx.connection, @connection_name) do
             klass.new(@connection_name).change
             Exec.exec(db, "INSERT INTO schema_migrations (version) VALUES ($1)", [version] of DB::Any, dia)
           end
