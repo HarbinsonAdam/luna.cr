@@ -19,6 +19,25 @@ abstract class Luna::BaseModel < ActiveModel::Model
 
   setter fetched : Bool = false
 
+  @[JSON::Field(ignore: true)]
+  @destroyed = false
+
+  def destroyed? : Bool
+    @destroyed
+  end
+
+  private def ensure_not_destroyed! : Nil
+    raise RecordDestroyedError.new(self.class.name) if @destroyed
+  end
+
+  private def valid_for_create? : Bool
+    return true if valid?
+    return false unless read_attribute?(self.class.primary_key_field).nil?
+    return false if errors.empty?
+
+    errors.all? { |error| error.field.to_s == self.class.primary_key_field }
+  end
+
   # --- Macros ---
   macro connection(name)
     @@connection_name = {{name}}
@@ -211,36 +230,35 @@ abstract class Luna::BaseModel < ActiveModel::Model
   end
 
   def save
+    ensure_not_destroyed!
     run_save_callbacks do
       if @fetched
         run_update_callbacks do
           apply_sti_discriminator!
-          valid?
-          invalid_fields = changed_attributes.keys.select { |k| errors.any? { |e| e.field.to_s == k.to_s } }
-          raise RecordNotValidError.new(errors) unless invalid_fields.empty?
+          raise RecordNotValidError.new(errors) unless valid?
 
           db_data = to_db_hash(changed_attributes.compact!)
-          upd     = QueryBuilder.update(table_name, db_data, primary_key)
-          sql     = upd.to_sql
-          params  = upd.bound_params
+          unless db_data.empty?
+            upd     = QueryBuilder.update(table_name, db_data, primary_key)
+            sql     = upd.to_sql
+            params  = upd.bound_params
 
-          if dialect_supports_returning?
-            Luna::Exec.query_all(self.class.db_connection, sql, params, self.class.db_dialect, self.class.name, "Update") do |rs|
-              if rs.move_next
-                assign_attributes_from_json(self.class.from_db_rs(rs).to_json)
+            if dialect_supports_returning?
+              Luna::Exec.query_all(self.class.db_connection, sql, params, self.class.db_dialect, self.class.name, "Update") do |rs|
+                if rs.move_next
+                  assign_attributes_from_json(self.class.from_db_rs(rs).to_json)
+                end
               end
+            else
+              Luna::Exec.exec(self.class.db_connection, strip_returning(sql), params, self.class.db_dialect, self.class.name, "Update")
             end
-          else
-            Luna::Exec.exec(self.class.db_connection, strip_returning(sql), params, self.class.db_dialect, self.class.name, "Update")
+            self.class.__write_cached_record(self)
           end
-          self.class.__write_cached_record(self)
         end
       else
         run_create_callbacks do
           apply_sti_discriminator!
-          valid?
-          invalid_fields = attributes.compact!.keys.select { |k| errors.any? { |e| e.field.to_s == k.to_s } }
-          raise RecordNotValidError.new(errors) unless invalid_fields.empty?
+          raise RecordNotValidError.new(errors) unless valid_for_create?
 
           db_data = to_db_hash(attributes.compact!)
           ins     = QueryBuilder.insert_into(table_name, db_data)
@@ -266,34 +284,36 @@ abstract class Luna::BaseModel < ActiveModel::Model
   end
 
   def update
+    ensure_not_destroyed!
     return unless @fetched
     run_save_callbacks do
       run_update_callbacks do
         apply_sti_discriminator!
-        valid?
-        invalid_fields = changed_attributes.keys.select { |k| errors.any? { |e| e.field.to_s == k.to_s } }
-        raise RecordNotValidError.new(errors) unless invalid_fields.empty?
+        raise RecordNotValidError.new(errors) unless valid?
 
         db_data = to_db_hash(changed_attributes.compact!)
-        upd     = QueryBuilder.update(table_name, db_data, primary_key)
-        sql     = upd.to_sql
-        params  = upd.bound_params
+        unless db_data.empty?
+          upd     = QueryBuilder.update(table_name, db_data, primary_key)
+          sql     = upd.to_sql
+          params  = upd.bound_params
 
-        if dialect_supports_returning?
-          Luna::Exec.query_all(self.class.db_connection, sql, params, self.class.db_dialect, self.class.name, "Update") do |rs|
-            if rs.move_next
-              assign_attributes_from_json(self.class.from_db_rs(rs).to_json)
+          if dialect_supports_returning?
+            Luna::Exec.query_all(self.class.db_connection, sql, params, self.class.db_dialect, self.class.name, "Update") do |rs|
+              if rs.move_next
+                assign_attributes_from_json(self.class.from_db_rs(rs).to_json)
+              end
             end
+          else
+            Luna::Exec.exec(self.class.db_connection, strip_returning(sql), params, self.class.db_dialect, self.class.name, "Update")
           end
-        else
-          Luna::Exec.exec(self.class.db_connection, strip_returning(sql), params, self.class.db_dialect, self.class.name, "Update")
+          self.class.__write_cached_record(self)
         end
-        self.class.__write_cached_record(self)
       end
     end
   end
 
   def destroy
+    ensure_not_destroyed!
     return unless @fetched
     run_destroy_callbacks do
       del = QueryBuilder.delete_from(table_name, primary_key)
@@ -310,6 +330,8 @@ abstract class Luna::BaseModel < ActiveModel::Model
         Luna::Exec.exec(self.class.db_connection, strip_returning(sql), params, self.class.db_dialect, self.class.name, "Destroy")
       end
       self.class.__evict_cached_record(self)
+      @destroyed = true
+      @fetched = false
     end
   end
 
