@@ -50,7 +50,7 @@ module Luna
         Exec.exec(db, "DROP TABLE IF EXISTS #{table}", [] of DB::Any, dia)
       end
 
-      td = Migrations::TableDefinition.new(dia)
+      td = Migrations::TableDefinition.new(dia, table)
       if id
         pk = id.is_a?(Symbol) ? id.as(Symbol).to_s : "id"
         td.primary_key(pk)
@@ -83,6 +83,42 @@ module Luna
       db  = Setup.db_connections(@connection_name)
       dia = Setup.dialect(@connection_name)
       sql = "ALTER TABLE #{table} ADD COLUMN #{Migrations::TypeSql.column_sql(col, type, dia, opts)}"
+      Exec.exec(db, sql, [] of DB::Any, dia)
+    end
+
+    def add_foreign_key(from_table : Symbol | String, to_table : Symbol | String,
+                        column : Symbol, primary_key : Symbol = :id, name : String? = nil,
+                        on_delete : Symbol? = nil, on_update : Symbol? = nil)
+      db = Setup.db_connections(@connection_name)
+      dia = Setup.dialect(@connection_name)
+      if dia == SQL::Dialect::Sqlite
+        raise UnsupportedMigrationOperationError.new("SQLite cannot add a foreign key with ALTER TABLE; rebuild the table")
+      end
+
+      constraint_name = name || Migrations::TypeSql.foreign_key_name(from_table.to_s, column)
+      constraint = Migrations::TypeSql.foreign_key_clause(column, to_table, primary_key, constraint_name, on_delete, on_update)
+      Exec.exec(db, "ALTER TABLE #{from_table} ADD #{constraint}", [] of DB::Any, dia)
+    end
+
+    def remove_foreign_key(table : Symbol | String, name : String? = nil, column : Symbol? = nil)
+      db = Setup.db_connections(@connection_name)
+      dia = Setup.dialect(@connection_name)
+      if dia == SQL::Dialect::Sqlite
+        raise UnsupportedMigrationOperationError.new("SQLite cannot drop a foreign key with ALTER TABLE; rebuild the table")
+      end
+
+      constraint_name = if name
+        name
+      elsif column_name = column
+        Migrations::TypeSql.foreign_key_name(table.to_s, column_name)
+      else
+        raise ArgumentError.new("remove_foreign_key requires :name or :column")
+      end
+      sql = if dia == SQL::Dialect::Mysql
+        "ALTER TABLE #{table} DROP FOREIGN KEY #{constraint_name}"
+      else
+        "ALTER TABLE #{table} DROP CONSTRAINT #{constraint_name}"
+      end
       Exec.exec(db, sql, [] of DB::Any, dia)
     end
 
@@ -152,8 +188,15 @@ module Luna::Migrations
   class TableDefinition
     getter columns = [] of String
     getter dialect : Luna::SQL::Dialect
+    getter table_name : String?
 
-    def initialize(@dialect : Luna::SQL::Dialect); end
+    def initialize(@dialect : Luna::SQL::Dialect, @table_name : String? = nil); end
+
+    def foreign_key(column : Symbol, references : Symbol | String, primary_key : Symbol = :id,
+                    name : String? = nil, on_delete : Symbol? = nil, on_update : Symbol? = nil)
+      constraint_name = name || table_name.try { |table| TypeSql.foreign_key_name(table, column) }
+      columns << TypeSql.foreign_key_clause(column, references, primary_key, constraint_name, on_delete, on_update)
+    end
 
     def primary_key(name = "id")
       case dialect
@@ -257,6 +300,37 @@ module Luna::Migrations
 
   # Type mapping helpers
   module TypeSql
+    def self.foreign_key_name(table : String, column : Symbol) : String
+      "fk_#{table}_#{column}"
+    end
+
+    def self.foreign_key_action(action : Symbol?) : String?
+      return nil unless action
+
+      case action
+      when :cascade   then "CASCADE"
+      when :restrict  then "RESTRICT"
+      when :no_action then "NO ACTION"
+      when :set_null  then "SET NULL"
+      else
+        raise ArgumentError.new("Unsupported foreign key action: #{action}")
+      end
+    end
+
+    def self.foreign_key_clause(column : Symbol, references : Symbol | String, primary_key : Symbol,
+                                name : String?, on_delete : Symbol? = nil, on_update : Symbol? = nil) : String
+      clause = ""
+      clause += "CONSTRAINT #{name} " if name
+      clause += "FOREIGN KEY (#{column}) REFERENCES #{references} (#{primary_key})"
+      if action = foreign_key_action(on_delete)
+        clause += " ON DELETE #{action}"
+      end
+      if action = foreign_key_action(on_update)
+        clause += " ON UPDATE #{action}"
+      end
+      clause
+    end
+
     def self.column_sql(name : Symbol, type : Symbol, dialect : Luna::SQL::Dialect, opts)
       # opts is a NamedTuple from **opts in the caller
       raw_null = opts[:null]?
