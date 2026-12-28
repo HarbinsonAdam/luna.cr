@@ -17,6 +17,16 @@ class CachedWebsite < Luna::BaseModel
   attribute active : Bool, default: false
 end
 
+class BaseInvalidWebsite < Luna::BaseModel
+  primary_key id
+  attribute name : String
+
+  def valid? : Bool
+    validation_error(:base, "record is blocked")
+    false
+  end
+end
+
 enum NullableVisibility
   PUBLIC
   PRIVATE
@@ -43,12 +53,14 @@ describe "BaseModel" do
       db = Luna::Setup.db_connections(:default)
       db.exec("CREATE TABLE IF NOT EXISTS websites (#{SpecDb.primary_key}, #{SpecDb.text("name")}, #{SpecDb.boolean("active")})")
       db.exec("CREATE TABLE IF NOT EXISTS cached_websites (#{SpecDb.primary_key}, #{SpecDb.text("name")}, #{SpecDb.boolean("active")})")
+      db.exec("CREATE TABLE IF NOT EXISTS base_invalid_websites (#{SpecDb.primary_key}, #{SpecDb.text("name")})")
       db.exec("CREATE TABLE IF NOT EXISTS nullable_enum_records (#{SpecDb.primary_key}, #{SpecDb.text("visibility")})")
     end
 
     before_each do
       Website.db_connection.exec("DELETE FROM websites")
       CachedWebsite.db_connection.exec("DELETE FROM cached_websites")
+      BaseInvalidWebsite.db_connection.exec("DELETE FROM base_invalid_websites")
       NullableEnumRecord.db_connection.exec("DELETE FROM nullable_enum_records")
     end
 
@@ -85,6 +97,10 @@ describe "BaseModel" do
       m.destroy
       count = Website.db_connection.query_one("SELECT COUNT(*) FROM websites WHERE name = #{SpecDb.placeholder(1)}", args: ["Theta"], as: Int64)
       count.should eq(0)
+      m.destroyed?.should be_true
+      expect_raises(Luna::RecordDestroyedError) { m.save }
+      expect_raises(Luna::RecordDestroyedError) { m.update }
+      expect_raises(Luna::RecordDestroyedError) { m.destroy }
     end
 
     it "supports aggregates & helpers" do
@@ -95,6 +111,24 @@ describe "BaseModel" do
       Website.exists?({name: "ZZZ"}).should be_false
       names = Website.pluck("name", as: String)
       names.sort!.should eq(["A", "B"])
+    end
+
+    it "does not persist records with base-level validation errors" do
+      model = BaseInvalidWebsite.new(name: "Blocked")
+
+      expect_raises(Luna::RecordNotValidError) { model.save }
+      BaseInvalidWebsite.count.should eq(0)
+    end
+
+    it "treats saving and updating unchanged records as a no-op" do
+      model = Website.new(name: "Unchanged", active: true)
+      model.save
+      id = model.id
+
+      model.save
+      model.update
+
+      Website.find!(id).name.should eq("Unchanged")
     end
 
     it "hydrates nilable enum columns through the generic DB::Any reader" do
