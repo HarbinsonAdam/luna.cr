@@ -1,4 +1,9 @@
 module Luna
+  class TransactionCallbacks
+    getter after_commit = [] of Proc(Nil)
+    getter after_rollback = [] of Proc(Nil)
+  end
+
   # Transaction state belongs to the current fiber. Fibers can move between
   # execution-context threads, so thread-local storage can leak a transaction
   # into unrelated work or lose it after a yield.
@@ -6,12 +11,14 @@ module Luna
     property luna_context_connection : DB::Connection?
     property luna_context_connection_name : Symbol?
     property luna_context_transaction_depth : Int32 = 0
+    property luna_context_transaction_callbacks : Luna::TransactionCallbacks?
   end
 
   class ::Thread
     property luna_context_connection : DB::Connection?
     property luna_context_connection_name : Symbol?
     property luna_context_transaction_depth : Int32 = 0
+    property luna_context_transaction_callbacks : Luna::TransactionCallbacks?
   end
 
   module Context
@@ -43,6 +50,21 @@ module Luna
 
     def self.current_connection_name : Symbol?
       current_context.luna_context_connection_name
+    end
+
+    def self.current_transaction_callbacks : Luna::TransactionCallbacks?
+      current_context.luna_context_transaction_callbacks
+    end
+
+    def self.with_transaction_callbacks(callbacks : Luna::TransactionCallbacks, &)
+      context = current_context
+      previous = context.luna_context_transaction_callbacks
+      context.luna_context_transaction_callbacks = callbacks
+      begin
+        yield
+      ensure
+        context.luna_context_transaction_callbacks = previous
+      end
     end
 
     def self.transaction_depth : Int32

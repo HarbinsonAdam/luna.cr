@@ -58,6 +58,32 @@ describe Luna::Context do
     end
   end
 
+  it "runs commit callbacks after commit and rollback callbacks after rollback" do
+    events = [] of Symbol
+
+    Luna.transaction do
+      Luna.after_commit { events << :committed }
+      Luna.after_rollback { events << :rolled_back }
+      events.should be_empty
+    end
+    events.should eq([:committed])
+
+    events.clear
+    Luna.transaction do
+      Luna.after_commit { events << :committed }
+      Luna.after_rollback { events << :rolled_back }
+      raise Luna::Rollback.new
+    end
+    events.should eq([:rolled_back])
+  end
+
+  it "runs after_commit immediately and ignores after_rollback outside a transaction" do
+    events = [] of Symbol
+    Luna.after_commit { events << :committed }
+    Luna.after_rollback { events << :rolled_back }
+    events.should eq([:committed])
+  end
+
   it "keeps native thread context separate from the current fiber" do
     connection = Luna::Setup.db_connections(:default).checkout
     thread_context_matches = false
