@@ -286,6 +286,20 @@ class V20260101000000_CreateUsers < Luna::BaseMigration
 end
 ```
 
+Declare foreign keys inside a table definition, or add them to an existing table on PostgreSQL and MySQL:
+
+```crystal
+create_table :posts do |table|
+  table.bigint :author_id, null: false
+  table.foreign_key :author_id, :authors, on_delete: :cascade
+end
+
+add_foreign_key :comments, :posts, :post_id, on_delete: :cascade
+remove_foreign_key :comments, column: :post_id
+```
+
+Table-level foreign keys are supported by SQLite, PostgreSQL, and MySQL. SQLite requires foreign-key enforcement to be enabled on the connection with `PRAGMA foreign_keys = ON`. SQLite cannot add or remove a foreign key with `ALTER TABLE`; those migration helpers raise `UnsupportedMigrationOperationError`, so rebuild the table instead.
+
 Run migrations:
 
 ```crystal

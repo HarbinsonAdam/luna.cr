@@ -1,6 +1,9 @@
-require "spec"
+require "../../spec_helper"
 
-# Adjust the require path above to match your project layout
+class ForeignKeyMigrationHarness < Luna::BaseMigration
+  def change
+  end
+end
 
 describe Luna::Migrations::TableDefinition do
   describe "#primary_key" do
@@ -81,6 +84,66 @@ describe Luna::Migrations::TableDefinition do
       td.columns.size.should eq(2)
       td.columns[0].should eq(%(created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP))
       td.columns[1].should eq(%(updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP))
+    end
+  end
+
+  describe "#foreign_key" do
+    it "builds a named foreign key with delete and update actions" do
+      td = Luna::Migrations::TableDefinition.new(Luna::SQL::Dialect::Pg, "posts")
+      td.foreign_key(:author_id, :authors, on_delete: :cascade, on_update: :set_null)
+
+      td.columns.should eq(["CONSTRAINT fk_posts_author_id FOREIGN KEY (author_id) REFERENCES authors (id) ON DELETE CASCADE ON UPDATE SET NULL"])
+    end
+
+    it "rejects unsupported referential actions" do
+      td = Luna::Migrations::TableDefinition.new(Luna::SQL::Dialect::Pg, "posts")
+
+      expect_raises(ArgumentError, /Unsupported foreign key action/) do
+        td.foreign_key(:author_id, :authors, on_delete: :invalid)
+      end
+    end
+
+    it "enforces declared foreign keys and delete actions" do
+      db = Luna::Setup.db_connections(:default)
+      db.exec("PRAGMA foreign_keys = ON") if SpecDb.adapter == :sqlite
+      db.exec("DROP TABLE IF EXISTS luna_fk_posts")
+      db.exec("DROP TABLE IF EXISTS luna_fk_added_posts")
+      db.exec("DROP TABLE IF EXISTS luna_fk_authors")
+
+      migration = ForeignKeyMigrationHarness.new
+      migration.create_table(:luna_fk_authors) { |table| table.string(:name, null: false) }
+      migration.create_table(:luna_fk_posts) do |table|
+        table.bigint(:author_id, null: false)
+        table.foreign_key(:author_id, :luna_fk_authors, on_delete: :cascade)
+      end
+
+      db.exec("INSERT INTO luna_fk_authors (name) VALUES ('Ada')")
+      db.exec("INSERT INTO luna_fk_posts (author_id) VALUES (1)")
+      expect_raises(Exception) { db.exec("INSERT INTO luna_fk_posts (author_id) VALUES (999)") }
+
+      db.exec("DELETE FROM luna_fk_authors WHERE id = 1")
+      db.query_one("SELECT COUNT(*) FROM luna_fk_posts", as: Int64).should eq(0)
+
+      migration.create_table(:luna_fk_added_posts) do |table|
+        table.bigint(:author_id, null: false)
+      end
+      if SpecDb.adapter == :sqlite
+        expect_raises(Luna::UnsupportedMigrationOperationError, /rebuild the table/) do
+          migration.add_foreign_key(:luna_fk_added_posts, :luna_fk_authors, :author_id)
+        end
+        expect_raises(Luna::UnsupportedMigrationOperationError, /rebuild the table/) do
+          migration.remove_foreign_key(:luna_fk_added_posts, column: :author_id)
+        end
+      else
+        migration.add_foreign_key(:luna_fk_added_posts, :luna_fk_authors, :author_id, on_delete: :cascade)
+        expect_raises(Exception) { db.exec("INSERT INTO luna_fk_added_posts (author_id) VALUES (999)") }
+        migration.remove_foreign_key(:luna_fk_added_posts, column: :author_id)
+        db.exec("INSERT INTO luna_fk_added_posts (author_id) VALUES (999)")
+      end
+
+      db.exec("DROP TABLE luna_fk_added_posts")
+      db.exec("DROP TABLE luna_fk_posts")
+      db.exec("DROP TABLE luna_fk_authors")
     end
   end
 end
